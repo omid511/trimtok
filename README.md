@@ -1,6 +1,6 @@
 # trimtok
 
-Cut coding-agent token usage and API/subscription cost by **30–60%** using two lightweight, zero-dependency CLI tools (`hedit` + `ctx`) paired with native hooks and rules for **Claude Code**, **Codex CLI**, **Antigravity (AGY)**, and **Oh My Pi (OMP)**.
+Cut coding-agent token usage and API/subscription cost by **30–60%** using two lightweight, zero-dependency CLI tools (`hedit` + `ctx`) paired with native hooks and rules for **Claude Code**, **Codex CLI**, **Antigravity (AGY)**, **Pi**, and **Oh My Pi (OMP)**.
 
 ## Why CLI tooling + native hooks?
 
@@ -36,7 +36,7 @@ Auto-detects installed harnesses on your machine and opens an interactive checkl
 npx trimtok install --all --yes
 
 # Or pick specific harnesses explicitly
-npx trimtok install --targets claude,codex,agy,omp --yes
+npx trimtok install --targets claude,codex,agy,pi,omp --yes
 
 # Include recommended Oh My Pi config optimizations (with --dry-run preview available)
 npx trimtok install --targets omp --tune --yes
@@ -62,6 +62,7 @@ trimtok uninstall        # Cleanly removes managed hooks, plugins, and rule bloc
 | **Claude Code** (`claude`) | Managed block in `~/.claude/CLAUDE.md` | `PreToolUse` (`Write` & `Read` guard) in `~/.claude/settings.json` | Preserves all existing hooks (e.g. RTK) & rules |
 | **Codex CLI** (`codex`) | Managed block in `~/.codex/AGENTS.md` | `PreToolUse` guard in `~/.codex/hooks.json` *(when hooks enabled)* | Non-destructive merge with `.bak` backup |
 | **Antigravity** (`agy`) | Native plugin `plugins/trimtok/rules/AGENTS.md` | `PreToolUse` guard + `PostToolUse` compaction-aware read deduplicator | Auto-detects `~/.gemini/config` & T3 Code AGY profiles |
+| **Pi** (`pi`) | Managed block in `~/.pi/agent/AGENTS.md` | `~/.pi/agent/extensions/trimtok-guard.ts` (`write`/`read` guard + `session_compact`-aware read deduplicator) | Works with both `@mariozechner/pi-coding-agent` and `@earendil-works/pi-coding-agent` |
 | **Oh My Pi** (`omp`) | `~/.omp/agent/rules/trimtok.md` (`ctx` + `hedit m`) | `~/.omp/agent/extensions/trimtok-guard.ts` (`write` guard) | Complements OMP's native hashline `edit` & `supersedeReads`; optional `trimtok tune` |
 
 All edits to existing config files are atomic, idempotent, create a one-time `.trimtok.bak` backup, and revert cleanly on `trimtok uninstall`.

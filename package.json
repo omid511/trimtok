@@ -1,7 +1,7 @@
 {
   "name": "trimtok",
   "version": "0.1.0",
-  "description": "Cut coding-agent token usage and cost by 30-60% with lightweight CLI tools (hedit, ctx) and native hooks for Claude Code, Codex, Antigravity, and Oh My Pi.",
+  "description": "Cut coding-agent token usage and cost by 30-60% with lightweight CLI tools (hedit, ctx) and native hooks for Claude Code, Codex, Antigravity, Pi, and Oh My Pi.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -20,6 +20,8 @@
     "claude-code",
     "codex",
     "antigravity",
+    "pi",
+    "pi-coding-agent",
     "oh-my-pi",
     "cli",
     "fts5",

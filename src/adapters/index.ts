@@ -4,9 +4,9 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { atomicWriteFile, VERSION } from "../common.js";
 
-export type HarnessId = "claude" | "codex" | "agy" | "omp";
+export type HarnessId = "claude" | "codex" | "agy" | "pi" | "omp";
 
-export const ALL_HARNESSES: HarnessId[] = ["claude", "codex", "agy", "omp"];
+export const ALL_HARNESSES: HarnessId[] = ["claude", "codex", "agy", "pi", "omp"];
 
 export interface AdapterContext {
   homeDir: string;
@@ -100,6 +100,188 @@ const AGY_RULE = `# Compact Code Navigation, Search & Editing (\`hedit\` + \`ctx
   @@
   EOF
   \`\`\`
+`;
+
+const PI_RULE = `## Token-Saving CLI Tools (\`hedit\` + \`ctx\`)
+- **Locate without extra turns:** use \`hedit g <regex> <path>\` for known symbols, \`hedit o <file>\` for symbol spans (\`start#hh..end#hh\`) on files >150L, and \`hedit m <dir>\` when you have no search term and need broad repo orientation.
+- **Large docs/logs (>400L) & noisy commands:** query big journals/logs/docs in one call with \`ctx ask <file> "<terms>"\` (SQLite FTS5 BM25) instead of paging full \`read\` chunks; wrap verbose scripts with \`ctx run -- <cmd>\` (prints head+tail & spills overflow to FTS5 for \`ctx q\`).
+- **Multi-slice reads:** read disjoint ranges in one call with \`hedit r <file> 1-15,120-145\`. Unchanged \`read\` re-reads are deduplicated automatically.
+- **Large edits (≥20L replaced/deleted) on existing files >4KB:** use \`hedit e <file> <<'EOF'\` (\`@start#hh..end#hh\` replace, \`!\` delete, \`+\` insert after, \`^\` insert before) instead of full-file \`write\` overwrites or echoing large old blocks in \`edit\`.`;
+
+const PI_GUARD_EXTENSION = `// trimtok v__VERSION__ — Token-saving extension for Pi (pi-coding-agent).
+// 1. Blocks full-file \`write\` overwrites on existing files >4KB (redirects to \`edit\` or \`hedit e\`).
+// 2. Blocks unbounded \`read\` on text files >800L or >36KB (redirects to offset/limit or \`ctx ask\`).
+// 3. Deduplicates unchanged \`read\` results in-memory and resets automatically on \`session_compact\`.
+// Zero external dependencies; never mutates mid-history messages (prompt-cache safe).
+
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { basename, extname, isAbsolute, resolve } from "node:path";
+
+const WRITE_MAX_BYTES = 4096;
+const READ_MAX_BYTES = 36864;
+const READ_MAX_LINES = 800;
+const MIN_DEDUP_BYTES = 1500;
+const MAX_STEP_AGE = 60;
+const BINARY_EXTS = new Set([
+\t".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg",
+\t".pdf", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov",
+\t".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".wasm", ".bin", ".exe", ".so", ".dylib",
+]);
+
+interface ReadRec {
+\tstart: number;
+\tend: number;
+\tmtimeMs: number;
+\tsize: number;
+\tstep: number;
+}
+
+function resolveTarget(rawPath: string, cwd?: string): string {
+\tconst cleaned = rawPath.replace(/^@/, "");
+\treturn isAbsolute(cleaned) ? cleaned : resolve(cwd || process.cwd(), cleaned);
+}
+
+function isBinary(filePath: string): boolean {
+\tif (BINARY_EXTS.has(extname(filePath).toLowerCase())) return true;
+\tlet fd = -1;
+\ttry {
+\t\tfd = openSync(filePath, "r");
+\t\tconst buf = Buffer.alloc(4096);
+\t\tconst n = readSync(fd, buf, 0, buf.length, 0);
+\t\tfor (let i = 0; i < n; i++) if (buf[i] === 0) return true;
+\t\treturn false;
+\t} catch {
+\t\treturn false;
+\t} finally {
+\t\tif (fd !== -1) try { closeSync(fd); } catch {}
+\t}
+}
+
+function countLines(filePath: string): number {
+\tconst buf = readFileSync(filePath);
+\tif (buf.length === 0) return 0;
+\tlet n = 0;
+\tfor (let i = 0; i < buf.length; i++) if (buf[i] === 10) n++;
+\treturn buf[buf.length - 1] === 10 ? n : n + 1;
+}
+
+export default function trimtokPiGuard(pi: {
+\ton(event: string, handler: (...args: any[]) => any): void;
+}) {
+\tconst reads = new Map<string, ReadRec[]>();
+\tlet step = 0;
+
+\tconst reset = () => {
+\t\treads.clear();
+\t};
+
+\tpi.on("session_start", reset);
+\tpi.on("session_compact", reset);
+
+\tpi.on("tool_call", async (event: { toolName?: string; input?: Record<string, unknown> }, ctx?: { cwd?: string }) => {
+\t\ttry {
+\t\t\tconst input = event.input;
+\t\t\tif (!input || typeof input.path !== "string") return;
+\t\t\tconst fullPath = resolveTarget(input.path, ctx?.cwd);
+
+\t\t\tif (event.toolName === "write") {
+\t\t\t\tif (typeof input.content !== "string") return;
+\t\t\t\tif (Buffer.byteLength(input.content, "utf8") <= WRITE_MAX_BYTES) return;
+\t\t\t\tif (fullPath.startsWith("/tmp/") || fullPath.startsWith("/var/tmp/")) return;
+\t\t\t\tlet size = 0;
+\t\t\t\ttry {
+\t\t\t\t\tconst st = statSync(fullPath);
+\t\t\t\t\tif (!st.isFile()) return;
+\t\t\t\t\tsize = st.size;
+\t\t\t\t} catch {
+\t\t\t\t\treturn;
+\t\t\t\t}
+\t\t\t\tif (size > WRITE_MAX_BYTES) {
+\t\t\t\t\treturn {
+\t\t\t\t\t\tblock: true,
+\t\t\t\t\t\treason:
+\t\t\t\t\t\t\t\`[trimtok] Blocked full-file \\\`write\\\` overwrite on existing \${(size / 1024).toFixed(1)}KB file (\${basename(fullPath)}). \` +
+\t\t\t\t\t\t\t\`Use \\\`edit\\\` (small changes) or \\\`hedit e\\\` via bash (large block replacements/deletions).\`,
+\t\t\t\t\t};
+\t\t\t\t}
+\t\t\t\treturn;
+\t\t\t}
+
+\t\t\tif (event.toolName === "read") {
+\t\t\t\tconst hasRange = input.offset != null || input.limit != null;
+\t\t\t\tif (hasRange || isBinary(fullPath)) return;
+\t\t\t\tlet size = 0;
+\t\t\t\ttry {
+\t\t\t\t\tconst st = statSync(fullPath);
+\t\t\t\t\tif (!st.isFile()) return;
+\t\t\t\t\tsize = st.size;
+\t\t\t\t} catch {
+\t\t\t\t\treturn;
+\t\t\t\t}
+\t\t\t\tconst lines = size > 8192 ? countLines(fullPath) : 0;
+\t\t\t\tif (size > READ_MAX_BYTES || lines > READ_MAX_LINES) {
+\t\t\t\t\treturn {
+\t\t\t\t\t\tblock: true,
+\t\t\t\t\t\treason:
+\t\t\t\t\t\t\t\`[trimtok] \${basename(fullPath)} is \${lines} lines (\${(size / 1024).toFixed(1)}KB). \` +
+\t\t\t\t\t\t\t\`Locate lines first (\\\`hedit g\\\` / \\\`hedit o\\\`) and pass offset/limit to \\\`read\\\`, \` +
+\t\t\t\t\t\t\t\`or query in one call with \\\`ctx ask \${input.path} "<terms>"\\\`.\`,
+\t\t\t\t\t};
+\t\t\t\t}
+\t\t\t}
+\t\t} catch {
+\t\t\treturn;
+\t\t}
+\t});
+
+\tpi.on("tool_result", async (event: { toolName?: string; input?: Record<string, unknown>; isError?: boolean }, ctx?: { cwd?: string }) => {
+\t\ttry {
+\t\t\tstep++;
+\t\t\tif (event.isError || !event.input || typeof event.input.path !== "string") return;
+\t\t\tconst fullPath = resolveTarget(event.input.path, ctx?.cwd);
+
+\t\t\tif (event.toolName === "edit" || event.toolName === "write") {
+\t\t\t\treads.delete(fullPath);
+\t\t\t\treturn;
+\t\t\t}
+\t\t\tif (event.toolName !== "read" || isBinary(fullPath)) return;
+
+\t\t\tlet st;
+\t\t\ttry {
+\t\t\t\tst = statSync(fullPath);
+\t\t\t\tif (!st.isFile() || st.size < MIN_DEDUP_BYTES) return;
+\t\t\t} catch {
+\t\t\t\treturn;
+\t\t\t}
+
+\t\t\tconst offset = Number(event.input.offset ?? 1) || 1;
+\t\t\tconst limit = Number(event.input.limit ?? 2000) || 2000;
+\t\t\tconst end = offset + limit - 1;
+\t\t\tconst mtimeMs = Math.trunc(st.mtimeMs);
+
+\t\t\tconst fresh = (reads.get(fullPath) ?? []).filter(
+\t\t\t\t(r) => r.mtimeMs === mtimeMs && r.size === st.size && step - r.step <= MAX_STEP_AGE,
+\t\t\t);
+\t\t\tfor (const r of fresh) {
+\t\t\t\tif (r.start <= offset && r.end >= end) {
+\t\t\t\t\tconst rng = event.input.offset != null || event.input.limit != null ? \`lines \${offset}-\${end}\` : "full slice";
+\t\t\t\t\treturn {
+\t\t\t\t\t\tcontent: [
+\t\t\t\t\t\t\t{
+\t\t\t\t\t\t\t\ttype: "text",
+\t\t\t\t\t\t\t\ttext: \`[DEDUP: unchanged since step \${r.step} — \${basename(fullPath)} (\${rng}, \${(st.size / 1024).toFixed(1)}KB, mtime unchanged). Already in context above.]\`,
+\t\t\t\t\t\t\t},
+\t\t\t\t\t\t],
+\t\t\t\t\t};
+\t\t\t\t}
+\t\t\t}
+\t\t\tfresh.push({ start: offset, end, mtimeMs, size: st.size, step });
+\t\t\treads.set(fullPath, fresh.slice(-12));
+\t\t} catch {
+\t\t\treturn;
+\t\t}
+\t});
+}
 `;
 
 const OMP_RULE = `---
@@ -282,6 +464,22 @@ export function detectHarness(id: HarnessId, ctx: AdapterContext): HarnessDetect
     };
   }
 
+  if (id === "pi") {
+    const dir = process.env.PI_CODING_AGENT_DIR || join(ctx.homeDir, ".pi", "agent");
+    const detected = existsSync(dir);
+    const extPath = join(dir, "extensions", "trimtok-guard.ts");
+    const agentsMd = join(dir, "AGENTS.md");
+    const hasRule = existsSync(agentsMd) && readFileSync(agentsMd, "utf8").includes(MARKER_START);
+    return {
+      id,
+      name: "Pi (pi-coding-agent)",
+      detected,
+      installed: existsSync(extPath) || hasRule,
+      paths: [extPath, agentsMd],
+      summary: "write/read guard + read-dedup extension + AGENTS.md rules",
+    };
+  }
+
   // omp
   const dir = join(ctx.homeDir, ".omp", "agent");
   const detected = existsSync(dir);
@@ -423,6 +621,24 @@ export function installHarness(id: HarnessId, ctx: AdapterContext): ActionResult
     return { id, name: "Antigravity (AGY)", changed, notes };
   }
 
+  if (id === "pi") {
+    const dir = process.env.PI_CODING_AGENT_DIR || join(ctx.homeDir, ".pi", "agent");
+    const extPath = join(dir, "extensions", "trimtok-guard.ts");
+    const agentsMd = join(dir, "AGENTS.md");
+    const extBody = PI_GUARD_EXTENSION.replace("__VERSION__", VERSION);
+    const existingMd = existsSync(agentsMd) ? readFileSync(agentsMd, "utf8") : "";
+    const nextMd = upsertManagedBlock(existingMd, PI_RULE);
+
+    if (!ctx.dryRun) {
+      mkdirSync(dir, { recursive: true });
+      atomicWriteFile(extPath, extBody);
+      backupOnce(agentsMd, ctx.dryRun);
+      atomicWriteFile(agentsMd, nextMd);
+    }
+    changed.push(extPath, agentsMd);
+    return { id, name: "Pi (pi-coding-agent)", changed, notes };
+  }
+
   // omp
   const dir = join(ctx.homeDir, ".omp", "agent");
   const extPath = join(dir, "extensions", "trimtok-guard.ts");
@@ -543,6 +759,24 @@ export function uninstallHarness(id: HarnessId, ctx: AdapterContext): ActionResu
       }
     }
     return { id, name: "Antigravity (AGY)", changed, notes };
+  }
+
+  if (id === "pi") {
+    const dir = process.env.PI_CODING_AGENT_DIR || join(ctx.homeDir, ".pi", "agent");
+    const extPath = join(dir, "extensions", "trimtok-guard.ts");
+    const agentsMd = join(dir, "AGENTS.md");
+    if (existsSync(extPath)) {
+      if (!ctx.dryRun) unlinkSync(extPath);
+      changed.push(extPath);
+    }
+    if (existsSync(agentsMd)) {
+      const { text, removed } = removeManagedBlock(readFileSync(agentsMd, "utf8"));
+      if (removed) {
+        if (!ctx.dryRun) atomicWriteFile(agentsMd, text);
+        changed.push(agentsMd);
+      }
+    }
+    return { id, name: "Pi (pi-coding-agent)", changed, notes };
   }
 
   // omp

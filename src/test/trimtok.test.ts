@@ -250,12 +250,14 @@ test("hooks: agy-dedup deduplicates subsets and invalidates on edit or CHECKPOIN
 // ============================================================================
 // 4. Harness adapters (install -> idempotent reinstall -> uninstall)
 // ============================================================================
-test("adapters: isolated install, preservation of existing hooks/rules, and clean uninstall across all 4 harnesses", () => {
-  const fakeHome = makeTempDir("td-home-");
+test("adapters: isolated install, preservation of existing hooks/rules, and clean uninstall across all 5 harnesses", async () => {
+  const fakeHome = mkdtempSync(join(process.cwd(), ".td-home-"));
   const prevClaude = process.env.CLAUDE_CONFIG_DIR;
   const prevCodex = process.env.CODEX_HOME;
+  const prevPi = process.env.PI_CODING_AGENT_DIR;
   delete process.env.CLAUDE_CONFIG_DIR;
   delete process.env.CODEX_HOME;
+  delete process.env.PI_CODING_AGENT_DIR;
 
   try {
     // Seed fake home with all 4 harnesses + existing user config
@@ -282,22 +284,43 @@ test("adapters: isolated install, preservation of existing hooks/rules, and clea
     // prof1 symlinks plugins to ~/.gemini/config/plugins (should be deduplicated!)
     symlinkSync(join(fakeHome, ".gemini", "config", "plugins"), join(t3Prof1, "plugins"));
 
+    mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
+    writeFileSync(join(fakeHome, ".pi", "agent", "AGENTS.md"), "# Existing Pi Rules\n");
     mkdirSync(join(fakeHome, ".omp", "agent"), { recursive: true });
 
     const ctx = { homeDir: fakeHome, binCmd: "trimtok" };
     const before = detectAll(ctx);
-    assert.equal(before.filter((h) => h.detected).length, 4);
+    assert.equal(before.filter((h) => h.detected).length, 5);
     assert.equal(before.filter((h) => h.installed).length, 0);
 
-    // Install all 4 twice (idempotency check)
+    // Install all 5 twice (idempotency check)
     for (let pass = 0; pass < 2; pass++) {
-      for (const id of ["claude", "codex", "agy", "omp"] as const) {
+      for (const id of ["claude", "codex", "agy", "pi", "omp"] as const) {
         installHarness(id, ctx);
       }
     }
 
     const after = detectAll(ctx);
-    assert.equal(after.filter((h) => h.installed).length, 4);
+    assert.equal(after.filter((h) => h.installed).length, 5);
+
+    // Runtime-verify the generated Pi extension (write guard + read guard + dedup + session_compact reset)
+    const piExtPath = join(fakeHome, ".pi", "agent", "extensions", "trimtok-guard.ts");
+    const piMod = await import(piExtPath);
+    const handlers: Record<string, (...a: any[]) => any> = {};
+    piMod.default({ on(ev: string, fn: (...a: any[]) => any) { handlers[ev] = fn; } });
+    const bigSrc = join(fakeHome, "big.py");
+    writeFileSync(bigSrc, "x = 1 # padding padding padding padding padding\n".repeat(900));
+    const wBlock = await handlers.tool_call?.({ toolName: "write", input: { path: bigSrc, content: "y".repeat(5000) } }, { cwd: fakeHome });
+    assert.equal(wBlock?.block, true);
+    const rBlock = await handlers.tool_call?.({ toolName: "read", input: { path: bigSrc } }, { cwd: fakeHome });
+    assert.equal(rBlock?.block, true);
+    const r1 = await handlers.tool_result?.({ toolName: "read", input: { path: bigSrc, offset: 1, limit: 200 } }, { cwd: fakeHome });
+    assert.equal(r1, undefined);
+    const r2 = await handlers.tool_result?.({ toolName: "read", input: { path: bigSrc, offset: 10, limit: 50 } }, { cwd: fakeHome });
+    assert.ok(r2?.content?.[0]?.text?.includes("[DEDUP:"));
+    handlers.session_compact?.();
+    const r3 = await handlers.tool_result?.({ toolName: "read", input: { path: bigSrc, offset: 10, limit: 50 } }, { cwd: fakeHome });
+    assert.equal(r3, undefined);
 
     // Verify existing Claude hook & rule preserved and no duplicate trimtok blocks
     const claudeSettings = JSON.parse(readFileSync(join(fakeHome, ".claude", "settings.json"), "utf8"));
@@ -314,12 +337,13 @@ test("adapters: isolated install, preservation of existing hooks/rules, and clea
     assert.ok(readFileSync(join(fakeHome, ".gemini", "config", "plugins", "trimtok", "hooks.json"), "utf8").includes("agy-dedup"));
     assert.ok(readFileSync(join(t3Prof2, "plugins", "trimtok", "hooks.json"), "utf8").includes("agy-guard"));
 
-    // Uninstall all 4 and verify clean restoration
-    for (const id of ["claude", "codex", "agy", "omp"] as const) {
+    // Uninstall all 5 and verify clean restoration
+    for (const id of ["claude", "codex", "agy", "pi", "omp"] as const) {
       uninstallHarness(id, ctx);
     }
     const finalStatus = detectAll(ctx);
     assert.equal(finalStatus.filter((h) => h.installed).length, 0);
+    assert.equal(readFileSync(join(fakeHome, ".pi", "agent", "AGENTS.md"), "utf8"), "# Existing Pi Rules\n");
 
     // Original user content still intact
     assert.equal(readFileSync(join(fakeHome, ".claude", "CLAUDE.md"), "utf8"), "# My Existing Claude Rules\nKeep this.\n");
@@ -329,6 +353,7 @@ test("adapters: isolated install, preservation of existing hooks/rules, and clea
   } finally {
     if (prevClaude !== undefined) process.env.CLAUDE_CONFIG_DIR = prevClaude;
     if (prevCodex !== undefined) process.env.CODEX_HOME = prevCodex;
+    if (prevPi !== undefined) process.env.PI_CODING_AGENT_DIR = prevPi;
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });

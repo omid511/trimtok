@@ -38,8 +38,9 @@ function parseTargets(raw: string): HarnessId[] {
     if (t === "claude" || t === "claude-code") out.push("claude");
     else if (t === "codex") out.push("codex");
     else if (t === "agy" || t === "antigravity") out.push("agy");
+    else if (t === "pi" || t === "pi-coding-agent") out.push("pi");
     else if (t === "omp" || t === "oh-my-pi") out.push("omp");
-    else throw new Error(`Unknown harness target: ${part}. Valid: claude, codex, agy, omp, all`);
+    else throw new Error(`Unknown harness target: ${part}. Valid: claude, codex, agy, pi, omp, all`);
   }
   return [...new Set(out)];
 }
@@ -150,7 +151,7 @@ async function cmdInstall(args: string[]): Promise<number> {
   } else if (flags.yes || !process.stdin.isTTY) {
     chosen = detected.filter((d) => d.detected).map((d) => d.id);
     if (chosen.length === 0) {
-      process.stderr.write("No harnesses auto-detected. Specify --targets claude,codex,agy,omp\n");
+      process.stderr.write("No harnesses auto-detected. Specify --targets claude,codex,agy,pi,omp\n");
       return 1;
     }
   } else {
@@ -310,7 +311,7 @@ Usage:
   trimtok hook <target>          Run native harness hook (agy-guard|agy-dedup|claude-guard|codex-guard)
 
 Options:
-  --targets, -t <list>   Comma-separated harnesses: claude,codex,agy,omp,all
+  --targets, -t <list>   Comma-separated harnesses: claude,codex,agy,pi,omp,all
   --all, -a              Select all detected harnesses (non-interactive)
   --yes, -y              Skip interactive prompts
   --tune                 Also apply recommended OMP config settings when installing OMP
