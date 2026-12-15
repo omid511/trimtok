@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "Cut coding-agent token usage and cost by 30-60% with lightweight CLI tools (hedit, ctx) and native hooks for Claude Code, Codex, Antigravity, and Oh My Pi.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omid511/trimtok.git"
+  },
+  "homepage": "https://github.com/omid511/trimtok#readme",
+  "bugs": {
+    "url": "https://github.com/omid511/trimtok/issues"
+  },
   "type": "module",
   "keywords": [
     "ai",
