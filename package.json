@@ -1,0 +1,45 @@
+{
+  "name": "trimtok",
+  "version": "0.1.0",
+  "description": "Cut coding-agent token usage and cost by 30-60% with lightweight CLI tools (hedit, ctx) and native hooks for Claude Code, Codex, Antigravity, and Oh My Pi.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "token-optimization",
+    "cost-saving",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "oh-my-pi",
+    "cli",
+    "fts5",
+    "hashline"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "trimtok": "./dist/cli.js",
+    "hedit": "./dist/hedit-bin.js",
+    "ctx": "./dist/ctx-bin.js"
+  },
+  "files": [
+    "dist",
+    "!dist/test",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "prepublishOnly": "npm test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
