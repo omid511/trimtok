@@ -579,23 +579,33 @@ export function installHarness(id: HarnessId, ctx: AdapterContext): ActionResult
       roots = [join(ctx.homeDir, ".gemini", "config", "plugins")];
     }
     const hooksJson = {
-      hooks: {
+      "trimtok-guard": {
+        enabled: true,
         PreToolUse: [
           {
-            name: "trimtok-guard",
             matcher: "write_file|read_file",
-            command: `${ctx.binCmd} hook agy-guard`,
-            timeout: 5,
-            failOpen: true,
+            hooks: [
+              {
+                type: "command",
+                command: `${ctx.binCmd} hook agy-guard`,
+                timeout: 5,
+              },
+            ],
           },
         ],
+      },
+      "trimtok-dedup": {
+        enabled: true,
         PostToolUse: [
           {
-            name: "trimtok-dedup",
             matcher: "read_file|edit_file|write_file",
-            command: `${ctx.binCmd} hook agy-dedup`,
-            timeout: 5,
-            failOpen: true,
+            hooks: [
+              {
+                type: "command",
+                command: `${ctx.binCmd} hook agy-dedup`,
+                timeout: 5,
+              },
+            ],
           },
         ],
       },

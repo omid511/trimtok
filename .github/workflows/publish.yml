@@ -34,10 +34,12 @@ jobs:
           fi
 
       - name: Configure npm token (optional fallback if not using OIDC Trusted Publishing)
-        if: ${{ secrets.NPM_TOKEN != '' }}
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+          fi
 
       - name: Publish to npm
         run: npm publish --provenance --access public

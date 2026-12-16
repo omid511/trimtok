@@ -334,8 +334,11 @@ test("adapters: isolated install, preservation of existing hooks/rules, and clea
     assert.equal(codexHooks.hooks.PreToolUse.length, 2);
 
     // Verify AGY installed to ~/.gemini/config/plugins/trimtok and prof2 (deduplicating symlinked prof1)
-    assert.ok(readFileSync(join(fakeHome, ".gemini", "config", "plugins", "trimtok", "hooks.json"), "utf8").includes("agy-dedup"));
-    assert.ok(readFileSync(join(t3Prof2, "plugins", "trimtok", "hooks.json"), "utf8").includes("agy-guard"));
+    const agyHooks1 = JSON.parse(readFileSync(join(fakeHome, ".gemini", "config", "plugins", "trimtok", "hooks.json"), "utf8"));
+    assert.equal(agyHooks1["trimtok-guard"]?.PreToolUse?.[0]?.hooks?.[0]?.command, "trimtok hook agy-guard");
+    assert.equal(agyHooks1["trimtok-dedup"]?.PostToolUse?.[0]?.hooks?.[0]?.command, "trimtok hook agy-dedup");
+    const agyHooks2 = JSON.parse(readFileSync(join(t3Prof2, "plugins", "trimtok", "hooks.json"), "utf8"));
+    assert.equal(agyHooks2["trimtok-guard"]?.enabled, true);
 
     // Uninstall all 5 and verify clean restoration
     for (const id of ["claude", "codex", "agy", "pi", "omp"] as const) {
