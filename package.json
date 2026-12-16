@@ -31,9 +31,9 @@
     "node": ">=22.5.0"
   },
   "bin": {
-    "trimtok": "./dist/cli.js",
-    "hedit": "./dist/hedit-bin.js",
-    "ctx": "./dist/ctx-bin.js"
+    "trimtok": "dist/cli.js",
+    "hedit": "dist/hedit-bin.js",
+    "ctx": "dist/ctx-bin.js"
   },
   "files": [
     "dist",
